@@ -1,0 +1,268 @@
+const form = document.querySelector("#weather-form");
+const cityInput = document.querySelector("#city");
+const searchButton = document.querySelector("#search-button");
+const statusText = document.querySelector("#status");
+const currentSection = document.querySelector("#current-weather");
+const forecastSection = document.querySelector("#forecast");
+
+// Weather condition descriptions
+const weatherLabels = {
+    0: "Clear sky",
+    1: "Mainly clear",
+    2: "Partly cloudy",
+    3: "Overcast",
+    45: "Fog",
+    48: "Depositing rime fog",
+    51: "Light drizzle",
+    53: "Drizzle",
+    55: "Dense drizzle",
+    56: "Freezing drizzle",
+    57: "Dense freezing drizzle",
+    61: "Slight rain",
+    63: "Moderate rain",
+    65: "Heavy rain",
+    66: "Freezing rain",
+    67: "Heavy freezing rain",
+    71: "Slight snow",
+    73: "Moderate snow",
+    75: "Heavy snow",
+    77: "Snow grains",
+    80: "Rain showers",
+    81: "Moderate rain showers",
+    82: "Violent rain showers",
+    85: "Snow showers",
+    86: "Heavy snow showers",
+    95: "Thunderstorm",
+    96: "Thunderstorm with hail",
+    99: "Thunderstorm with heavy hail"
+};
+
+// Find city using Open-Meteo Geocoding API
+async function findCity(name) {
+
+    const url = new URL(
+        "https://geocoding-api.open-meteo.com/v1/search"
+    );
+
+    url.searchParams.set("count", "1");
+    url.searchParams.set("language", "en");
+    url.searchParams.set("name", name);
+
+    const response = await fetch(url);
+
+    if (!response.ok) {
+        throw new Error(
+            "The city search service is not responding."
+        );
+    }
+
+    const data = await response.json();
+
+    if (!data.results || data.results.length === 0) {
+        throw new Error(
+            "City not found. Check the spelling and try again."
+        );
+    }
+
+    const city = data.results[0];
+
+    return {
+        name: city.name,
+        country: city.country,
+        latitude: city.latitude,
+        longitude: city.longitude
+    };
+}
+
+// Fetch weather information
+async function getWeather(latitude, longitude) {
+
+    const url = new URL(
+        "https://api.open-meteo.com/v1/forecast"
+    );
+
+    url.search = new URLSearchParams({
+        latitude: String(latitude),
+        longitude: String(longitude),
+
+        current:
+            "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m",
+
+        daily:
+            "weather_code,temperature_2m_max,temperature_2m_min",
+
+        forecast_days: "5",
+        timezone: "auto"
+    }).toString();
+
+    const response = await fetch(url);
+
+    if (!response.ok) {
+        throw new Error(
+            "Could not load the weather forecast. Please try again."
+        );
+    }
+
+    const data = await response.json();
+
+    if (!data.current || !data.daily || !data.daily.time) {
+        throw new Error(
+            "Weather information is incomplete. Please try again."
+        );
+    }
+
+    return data;
+}
+
+// Convert weather code into readable text
+function labelFor(code) {
+
+    return weatherLabels[code] ||
+        "Weather conditions unavailable";
+}
+
+// Display current weather and five-day forecast
+function renderWeather(city, weather) {
+
+    const current = weather.current;
+
+    currentSection.replaceChildren();
+
+    const heading = document.createElement("h2");
+
+    heading.textContent =
+        `${city.name}, ${city.country}`;
+
+    const temperature = document.createElement("p");
+
+    temperature.className = "temperature";
+
+    temperature.textContent =
+        `${Math.round(current.temperature_2m)}°C`;
+
+    const condition = document.createElement("p");
+
+    condition.textContent =
+        labelFor(current.weather_code);
+
+    const details = document.createElement("p");
+
+    details.className = "details";
+
+    details.textContent =
+        `Feels like ${Math.round(current.apparent_temperature)}°C · ` +
+        `Humidity ${current.relative_humidity_2m}% · ` +
+        `Wind ${current.wind_speed_10m} km/h`;
+
+    currentSection.append(
+        heading,
+        temperature,
+        condition,
+        details
+    );
+
+    // Render five-day forecast
+    forecastSection.replaceChildren();
+
+    weather.daily.time.forEach((date, index) => {
+
+        const card = document.createElement("article");
+
+        card.className = "day";
+
+        const day = document.createElement("strong");
+
+        day.textContent = new Date(
+            `${date}T12:00:00`
+        ).toLocaleDateString("en-IN", {
+            weekday: "short",
+            day: "numeric"
+        });
+
+        const condition = document.createElement("p");
+
+        condition.textContent =
+            labelFor(weather.daily.weather_code[index]);
+
+        const range = document.createElement("p");
+
+        range.className = "range";
+
+        range.textContent =
+            `${Math.round(weather.daily.temperature_2m_max[index])}° / ` +
+            `${Math.round(weather.daily.temperature_2m_min[index])}°`;
+
+        card.append(day, condition, range);
+
+        forecastSection.append(card);
+    });
+}
+
+// Handle search form
+form.addEventListener("submit", async (event) => {
+
+    event.preventDefault();
+
+    const cityName = cityInput.value.trim();
+
+    if (!cityName) {
+
+        statusText.textContent =
+            "Please enter a city name.";
+
+        cityInput.focus();
+
+        return;
+    }
+
+    searchButton.disabled = true;
+
+    statusText.textContent =
+        "Loading weather...";
+
+    currentSection.replaceChildren();
+
+    forecastSection.replaceChildren();
+
+    try {
+
+        const city = await findCity(cityName);
+
+        const weather = await getWeather(
+            city.latitude,
+            city.longitude
+        );
+
+        renderWeather(city, weather);
+
+        statusText.textContent =
+            "Weather updated successfully.";
+
+        localStorage.setItem(
+            "lastWeatherCity",
+            city.name
+        );
+
+    } catch (error) {
+
+        statusText.textContent =
+            error.message ||
+            "Network problem. Check your connection and try again.";
+
+    } finally {
+
+        searchButton.disabled = false;
+    }
+});
+
+// Load previously searched city
+const lastCity = localStorage.getItem(
+    "lastWeatherCity"
+);
+
+if (lastCity) {
+
+    cityInput.value = lastCity;
+
+    form.requestSubmit();
+}
